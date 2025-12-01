@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Space Shooter</title>
+<style>
+body { margin:0; overflow:hidden; background:#000; touch-action:none; font-family:Arial, sans-serif; }
+canvas { display:block; }
+#hud { position:absolute; top:2%; left:2%; color:white; font-size:5vw; font-weight:bold; display:none; }
+#startPanel {
+  position:absolute; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.9);
+  display:flex; justify-content:center; align-items:center; flex-direction:column; color:white; font-size:8vw; z-index:10;
+  text-align:center;
+}
+#startButton { margin-top:5%; padding:3% 8%; font-size:6vw; background:#00eaff; color:#000; border:none; border-radius:10px; cursor:pointer; }
+#startButton:hover { background:#00bcd4; }
+#difficulty { margin-top:3%; font-size:5vw; padding:1%; }
+</style>
+</head>
+<body>
+
+<div id="hud">Score: 0 | Level: 1 | Health: 100</div>
+<div id="startPanel">
+  <div>🚀 Space Shooter 🚀</div>
+  <select id="difficulty">
+    <option value="easy">Easy</option>
+    <option value="medium" selected>Medium</option>
+    <option value="hard">Hard</option>
+  </select>
+  <button id="startButton">Start Game</button>
+</div>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const hud = document.getElementById("hud");
+const startPanel = document.getElementById("startPanel");
+const startButton = document.getElementById("startButton");
+const difficultySelector = document.getElementById("difficulty");
+
+let screenWidth = window.innerWidth;
+let screenHeight = window.innerHeight;
+canvas.width = screenWidth;
+canvas.height = screenHeight;
+
+let score = 0;
+let autoFire = false;
+let gameStarted = false;
+let level = 1;
+let enemySpeed = 2;
+let enemiesPerSpawn = 3;
+let boss = null;
+let difficulty = "medium";
+let playerHealth = 100;
+
+// Scale relative to screen width
+function scaleValue(value){ return value * screenWidth/800; }
+
+// Difficulty settings
+function setDifficulty(level){
+  difficulty = level;
+  switch(level){
+    case "easy": enemySpeed=screenWidth*0.002; enemiesPerSpawn=2; break;
+    case "medium": enemySpeed=screenWidth*0.003; enemiesPerSpawn=3; break;
+    case "hard": enemySpeed=screenWidth*0.004; enemiesPerSpawn=4; break;
+  }
+}
+
+// ⭐ Starfield
+const stars=[];
+for(let i=0;i<200;i++){stars.push({x:Math.random()*canvas.width, y:Math.random()*canvas.height, radius:Math.random()*2, speed:Math.random()*1 + 0.5});}
+function drawStars(){ ctx.fillStyle="white"; stars.forEach(s=>{ctx.beginPath();ctx.arc(s.x,s.y,s.radius,0,Math.PI*2);ctx.fill(); s.y+=s.speed;if(s.y>canvas.height)s.y=0;});}
+
+// Player
+class Player { 
+  constructor(){ 
+    this.width=scaleValue(60); 
+    this.height=scaleValue(70); 
+    this.x=screenWidth/2; 
+    this.y=screenHeight - this.height*1.5;
+  }
+  draw(){ 
+    ctx.beginPath(); 
+    ctx.moveTo(this.x,this.y-this.height/2); 
+    ctx.lineTo(this.x-this.width/2,this.y+this.height/2); 
+    ctx.lineTo(this.x,this.y+this.height/3); 
+    ctx.lineTo(this.x+this.width/2,this.y+this.height/2); 
+    ctx.closePath(); 
+    ctx.fillStyle="#00eaff"; 
+    ctx.fill(); 
+  } 
+}
+
+// Enemy
+class Enemy { 
+  constructor(x,y=-50){this.width=scaleValue(50); this.height=scaleValue(60); this.x=x; this.y=y; this.speed=enemySpeed;} 
+  draw(){ ctx.beginPath(); ctx.moveTo(this.x,this.y+this.height/2); ctx.lineTo(this.x-this.width/2,this.y-this.height/2); ctx.lineTo(this.x,this.y-this.height/3); ctx.lineTo(this.x+this.width/2,this.y-this.height/2); ctx.closePath(); ctx.fillStyle="#ff5555"; ctx.fill();} 
+  update(){ this.y+=this.speed; this.draw();}
+}
+
+// Boss Enemy
+class Boss {
+  constructor(){
+    this.width=scaleValue(150); this.height=scaleValue(120); 
+    this.x=screenWidth/2; this.y=screenHeight*0.12; 
+    this.health=(difficulty==="hard")?30:(difficulty==="medium")?20:15; 
+    this.maxHealth=this.health;
+    this.speed=(difficulty==="hard")?screenWidth*0.0025:(difficulty==="medium")?screenWidth*0.002:screenWidth*0.0015; 
+    this.direction=1;
+    this.fireCooldown=0;
+  } 
+  draw(){ 
+    ctx.fillStyle="#ff00ff"; ctx.fillRect(this.x-this.width/2,this.y-this.height/2,this.width,this.height);
+    ctx.fillStyle="green"; ctx.fillRect(this.x-this.width/2,this.y-this.height/2,this.width*(this.health/this.maxHealth),scaleValue(10));
+  }
+  update(){ 
+    this.x += this.speed*this.direction; 
+    if(this.x-this.width/2<0 || this.x+this.width/2>screenWidth)this.direction*=-1; 
+    this.draw();
+    this.fire();
+  }
+  fire(){
+    this.fireCooldown++;
+    if(this.fireCooldown < (difficulty==="hard"?40:(difficulty==="medium"?60:90))) return;
+    this.fireCooldown = 0;
+
+    // Firing modes
+    if(difficulty==="easy"){
+      bossBullets.push(new BossBullet(this.x,this.y+this.height/2,0));
+    } else if(difficulty==="medium"){
+      bossBullets.push(new BossBullet(this.x,this.y+this.height/2,0));
+      bossBullets.push(new BossBullet(this.x-30,this.y+this.height/2,0));
+    } else { // hard
+      for(let angle=-0.2; angle<=0.2; angle+=0.2){
+        bossBullets.push(new BossBullet(this.x,this.y+this.height/2,angle));
+      }
+    }
+  }
+}
+
+// Bullet
+class Bullet { constructor(x,y){ this.radius=scaleValue(5); this.x=x; this.y=y; this.speed=scaleValue(8);} 
+  draw(){ ctx.beginPath(); ctx.arc(this.x,this.y,this.radius,0,Math.PI*2); ctx.fillStyle="yellow"; ctx.fill(); } 
+  update(){ this.y -= this.speed; this.draw(); } 
+}
+
+// Boss Bullet
+class BossBullet { constructor(x,y,angle){ this.x=x; this.y=y; this.radius=scaleValue(6); this.speed=screenHeight*0.008; this.angle=angle; } 
+  draw(){ ctx.beginPath(); ctx.arc(this.x,this.y,this.radius,0,Math.PI*2); ctx.fillStyle="red"; ctx.fill(); } 
+  update(){ this.y += this.speed; this.x += this.speed * Math.tan(this.angle); this.draw(); } 
+}
+
+const player=new Player();
+let bullets=[];
+let enemies=[];
+let bossBullets=[];
+
+// Spawn enemies
+function spawnEnemies(quantity=enemiesPerSpawn){ 
+  if(boss) return;
+  for(let i=0;i<quantity;i++){ enemies.push(new Enemy(Math.random()*screenWidth)); }
+}
+
+// Auto-fire bullets
+setInterval(()=>{ if(gameStarted && autoFire) bullets.push(new Bullet(player.x,player.y-player.height)); },200);
+
+// Move Player
+function movePlayer(clientX){ player.x=clientX; }
+
+// Collision
+function checkCollision(b,e){ return b.x>e.x-e.width/2 && b.x<e.x+e.width/2 && b.y>e.y-e.height/2 && b.y<e.y+e.height/2; }
+function checkBossCollision(b,boss){ return b.x>boss.x-boss.width/2 && b.x<boss.x+boss.width/2 && b.y>boss.y-boss.height/2 && b.y<boss.y+boss.height/2; }
+function checkPlayerHit(b){ return b.x>player.x-player.width/2 && b.x<player.x+player.width/2 && b.y>player.y-player.height/2 && b.y<player.y+player.height/2; }
+
+// HUD
+function updateHUD(){ hud.innerHTML=`Score: ${score} | Level: ${level} | Health: ${playerHealth}`; }
+
+// Level & Boss System
+function updateLevel(){ 
+  level = Math.floor(score/10)+1; 
+  switch(difficulty){
+    case "easy": enemySpeed=screenWidth*0.002 + level*0.05; enemiesPerSpawn=2+Math.floor(level/3); break;
+    case "medium": enemySpeed=screenWidth*0.003 + level*0.05; enemiesPerSpawn=3+Math.floor(level/2); break;
+    case "hard": enemySpeed=screenWidth*0.004 + level*0.05; enemiesPerSpawn=4+Math.floor(level/2); break;
+  }
+  if(level%5===0 && !boss){
+    boss=new Boss();
+    enemies=[];
+  }
+}
+
+// Game Loop
+function gameLoop(){
+  if(!gameStarted) return;
+  ctx.clearRect(0,0,screenWidth,screenHeight);
+  drawStars();
+  player.draw();
+
+  // Player bullets
+  bullets.forEach((b,i)=>{
+    b.update();
+    if(b.y<0) bullets.splice(i,1);
+    enemies.forEach((e,j)=>{
+      if(checkCollision(b,e)){ bullets.splice(i,1); enemies.splice(j,1); score+=1; updateHUD(); updateLevel(); }
+    });
+    if(boss && checkBossCollision(b,boss)){ bullets.splice(i,1); boss.health--; if(boss.health<=0){ boss=null; score+=10; updateHUD(); updateLevel(); } }
+  });
+
+  // Enemy movement
+  enemies.forEach((e,i)=>{ e.update(); if(e.y>screenHeight) enemies.splice(i,1); });
+
+  // Boss update
+  if(boss) boss.update();
+
+  // Boss bullets
+  bossBullets.forEach((b,i)=>{
+    b.update();
+    if(b.y>screenHeight) bossBullets.splice(i,1);
+    if(checkPlayerHit(b)){ bossBullets.splice(i,1); playerHealth -= 10; if(playerHealth <= 0){ alert("Game Over! Score: "+score); location.reload(); } updateHUD(); }
+  });
+
+  requestAnimationFrame(gameLoop);
+}
+
+// Controls
+canvas.addEventListener("mousemove",e=>movePlayer(e.clientX));
+canvas.addEventListener("touchmove",e=>movePlayer(e.touches[0].clientX));
+canvas.addEventListener("mousedown",()=>autoFire=true);
+canvas.addEventListener("mouseup",()=>autoFire=false);
+canvas.addEventListener("touchstart",()=>autoFire=true);
+canvas.addEventListener("touchend",()=>autoFire=false);
+
+// Start button
+startButton.addEventListener("click",()=>{
+  difficulty=difficultySelector.value;
+  setDifficulty(difficulty);
+  gameStarted=true;
+  startPanel.style.display="none";
+  hud.style.display="block";
+  setInterval(()=>spawnEnemies(enemiesPerSpawn),800);
+  gameLoop();
+});
+
+// Resize dynamically
+window.addEventListener("resize", ()=>{
+  screenWidth = window.innerWidth;
+  screenHeight = window.innerHeight;
+  canvas.width = screenWidth;
+  canvas.height = screenHeight;
+});
+</script>
+</body>
+</html>
